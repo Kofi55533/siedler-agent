@@ -1,0 +1,119 @@
+name: s5jax-check
+# The s5jax (GPU RL sim) checks of a siedler-sim-rs ref, one runner each and all at once: the runtime audit (with the
+# live s5rl parity check), the two expert replays against their captures, the step benchmark, a PPO smoke run and the
+# s5clean library tests. Data: the private siedler-data releases s5jax-data-v1 (rl_exports, captures) and data-v2
+# (game files, via s5-setup.sh). The log shows result and count lines only, never data contents.
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: 'siedler-sim-rs ref', default: 'antigravity/neon-scripted-start' }
+      checks: { description: 'comma list (empty: all) of audit,replay46,replay40,bench,train,s5clean', default: '' }
+permissions: { contents: read }
+concurrency:
+  group: s5jax-check-${{ inputs.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [audit, replay46, replay40, bench, train, s5clean]
+    steps:
+      - name: Selected
+        id: sel
+        env: { ONLY: '${{ inputs.checks }}', C: '${{ matrix.check }}', REF: '${{ inputs.ref }}' }
+        run: |
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "not a ref name"; exit 1; }
+          if [ -z "$ONLY" ] || [[ ",$ONLY," == *",$C,"* ]]; then echo "run=1" >> "$GITHUB_OUTPUT"; else echo "skipped"; fi
+      - uses: actions/checkout@v4
+        if: steps.sel.outputs.run == '1'
+      - uses: actions/setup-python@v5
+        if: steps.sel.outputs.run == '1'
+        with: { python-version: '3.12' }
+      - name: Game data, toolchain and repo (s5-setup)
+        if: steps.sel.outputs.run == '1' && (matrix.check == 'audit' || matrix.check == 's5clean')
+        env: { T: '${{ secrets.PRIVATE_REPO_TOKEN }}', GIT_LFS_SKIP_SMUDGE: '1' }
+        run: scripts/s5-setup.sh "${{ inputs.ref }}" 1
+      - name: Repo only
+        if: steps.sel.outputs.run == '1' && matrix.check != 'audit' && matrix.check != 's5clean'
+        env: { T: '${{ secrets.PRIVATE_REPO_TOKEN }}', GIT_LFS_SKIP_SMUDGE: '1', REF: '${{ inputs.ref }}' }
+        run: |
+          sudo mkdir -p /opt/s5 && sudo chown "$(id -u):$(id -g)" /opt/s5
+          git clone -q --depth 1 --branch "$REF" "https://x-access-token:${T}@github.com/Kofi55533/siedler-sim-rs.git" /opt/s5/siedler-sim-rs
+          echo "repo $(git -C /opt/s5/siedler-sim-rs rev-parse --short HEAD)"
+      - name: s5jax data and Python packages
+        if: steps.sel.outputs.run == '1' && matrix.check != 's5clean'
+        env: { GH_TOKEN: '${{ secrets.PRIVATE_REPO_TOKEN }}' }
+        run: |
+          sudo mkdir -p /opt/s5jax && sudo chown "$(id -u):$(id -g)" /opt/s5jax
+          for try in 1 2 3; do gh release download s5jax-data-v1 -R Kofi55533/siedler-data -D /opt/s5jax -p 's5jax-data.tar.xz' --clobber >/dev/null && break; sleep 20; done
+          xz -dc /opt/s5jax/s5jax-data.tar.xz | tar -xf - -C /opt/s5jax && rm /opt/s5jax/s5jax-data.tar.xz
+          python -m pip install -q "jax[cpu]==0.12.1" "flax==0.12.12" "optax==0.2.9" "numpy==2.2.3" >/dev/null 2>&1 \
+            || python -m pip install -q "jax[cpu]" flax optax numpy >/dev/null
+          python -c "import jax, flax; print('jax', jax.__version__, 'flax', flax.__version__)"
+      - name: Run
+        if: steps.sel.outputs.run == '1'
+        env:
+          C: '${{ matrix.check }}'
+          S5_RL_EXPORTS: /opt/s5jax/rl_exports
+          CAP: /opt/s5jax/daten/aufnahmen/captures
+        run: |
+          set +e
+          R=/opt/s5/siedler-sim-rs
+          export PYTHONPATH=$R/python
+          out=$RUNNER_TEMP/out.txt
+          case "$C" in
+            audit)
+              source scripts/s5-env.sh
+              (cd $R/crates/s5rl && cargo build -q --release -j 4) >/dev/null 2>&1 || { echo "s5rl build failed"; exit 1; }
+              (cd $R/python && python -m s5jax.test_audit) > $out 2>&1; st=$?
+              grep -E '^\[PASS|^=== ALL|AssertionError' $out || true ;;
+            replay46|replay40)
+              if [ "$C" = replay46 ]; then cap=2026-07-16_wintersturm_expert_46m_fresh; run=expert46; extra="--minutes 40"
+              else cap=2026-07-11_wintersturm_expert_40m_final; run=expert40; extra=""; fi
+              (cd $R && python -m s5jax.fidelity_replay "$CAP/$cap" data/runs/$run --rl-exports "$S5_RL_EXPORTS" $extra) > $out 2>&1; st=$?
+              # the per-minute table (counts of the original / s5jax) from minute 30 on, and the research timings
+              grep -E '^ *(3[0-9]|4[0-9]) \|' $out | tail -12 || true
+              grep -E 'started .* done at' $out | tail -12 || true ;;
+            bench)
+              (cd $R/python && python - <<'PY'
+          import os, time
+          from pathlib import Path
+          import jax
+          import s5jax.env as E
+          from s5jax.data_loader import load_game_rules, load_map_bank
+          exp = Path(os.environ["S5_RL_EXPORTS"])
+          env = E.S5JaxEnv(load_game_rules(exp / "gamedata.json"), load_map_bank(sorted((exp / "maps_ems_only").glob("*.json"))[:8]),
+                           E.SimConfig(num_players=2, team_size=1, e_max=256, randomize_ems_rules=False))
+          N = 128
+          st = jax.vmap(env.reset)(jax.random.split(jax.random.PRNGKey(0), N))
+          step = jax.jit(jax.vmap(env.step))
+          def acts(k):
+              k1, k2, k3, k4 = jax.random.split(k, 4)
+              return E.ActionBatch(action_type=jax.random.randint(k1, (N, 8), 0, 16), entity_idx=jax.random.randint(k2, (N, 8), 0, 256),
+                                   target_entity_idx=jax.random.randint(k3, (N, 8), 0, 256), catalog_arg=jax.random.randint(k4, (N, 8), 0, 30),
+                                   spatial_cell=jax.random.randint(k4, (N, 8), 0, 4096))
+          keys = jax.random.split(jax.random.PRNGKey(1), N)
+          st, r, d = step(st, acts(jax.random.PRNGKey(2)), keys); jax.block_until_ready(r)
+          t0 = time.perf_counter()
+          for i in range(60):
+              st, r, d = step(st, acts(jax.random.PRNGKey(10 + i)), keys)
+          jax.block_until_ready(r)
+          print(f"bench: {N * 60 / (time.perf_counter() - t0):.0f} env-steps/s (CPU, {N} envs, {os.cpu_count()} cores)")
+          PY
+              ) > $out 2>&1; st=$?
+              grep -E '^bench:' $out || true ;;
+            train)
+              (cd $R/python && python -m s5jax.train_ppo --gamedata $S5_RL_EXPORTS/gamedata.json --maps $S5_RL_EXPORTS/maps_ems \
+                 --out $RUNNER_TEMP/ckpt --num-envs 8 --rollout-len 16 --num-updates 3) > $out 2>&1; st=$?
+              grep -E '^\[upd|^Saved final' $out | sed 's#/home/runner[^ ]*#<tmp>#' || true ;;
+            s5clean)
+              source scripts/s5-env.sh
+              (cd $R/crates/s5clean && cargo test -q --release -j 4 --lib) > $out 2>&1; st=$?
+              grep -E '^test result|FAILED|^failures:' $out || true ;;
+          esac
+          echo "exit $st"
+          { echo "### $C (exit $st)"; echo '```'; grep -E '^\[PASS|^=== ALL|AssertionError|^ *(3[0-9]|4[0-9]) \||^bench:|^\[upd|^test result|FAILED' $out | tail -25; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $st
