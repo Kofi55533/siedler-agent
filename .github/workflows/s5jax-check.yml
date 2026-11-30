@@ -67,7 +67,7 @@ jobs:
           case "$C" in
             audit)
               source scripts/s5-env.sh
-              (cd $R/crates/s5rl && cargo build -q --release -j 4) >/dev/null 2>&1 || { echo "s5rl build failed"; exit 1; }
+              (cd $R/crates/s5rl && cargo build -q --release -j 4) > $RUNNER_TEMP/build.txt 2>&1 || { echo "s5rl build failed"; grep -E '^error' -A3 $RUNNER_TEMP/build.txt | head -20; exit 1; }
               (cd $R/python && python -m s5jax.test_audit) > $out 2>&1; st=$?
               grep -E '^\[PASS|^=== ALL|AssertionError' $out || true ;;
             replay46|replay40)
@@ -115,5 +115,7 @@ jobs:
               grep -E '^test result|FAILED|^failures:' $out || true ;;
           esac
           echo "exit $st"
+          # on a failure: where it failed (file, line, exception type), not what the data held
+          [ "$st" = 0 ] || grep -E '^Traceback|^  File "|^[A-Za-z]*(Error|Exception)|^error(\[|:)|panicked at' $out | sed -E 's/^([A-Za-z]*(Error|Exception)):.*/\1/' | tail -12
           { echo "### $C (exit $st)"; echo '```'; grep -E '^\[PASS|^=== ALL|AssertionError|^ *(3[0-9]|4[0-9]) \||^bench:|^\[upd|^test result|FAILED' $out | tail -25; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $st
