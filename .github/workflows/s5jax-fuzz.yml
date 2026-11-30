@@ -1,0 +1,50 @@
+name: s5jax-fuzz
+# Invariant fuzzing of the s5jax env of a siedler-sim-rs ref (python/s5jax/fuzz_invariants.py) on 16 runners at
+# once: random legal and bot actions, rich stocks, 1v1 and 2v2, checks after every step. The log shows the check
+# names that failed with step and env index, the action-type counts and a summary line.
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: 'siedler-sim-rs ref', default: 'antigravity/neon-scripted-start' }
+      steps: { description: 'steps per shard', default: '2000' }
+permissions: { contents: read }
+concurrency:
+  group: s5jax-fuzz-${{ inputs.ref }}
+  cancel-in-progress: true
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Repo, data, packages
+        env: { T: '${{ secrets.PRIVATE_REPO_TOKEN }}', GH_TOKEN: '${{ secrets.PRIVATE_REPO_TOKEN }}', GIT_LFS_SKIP_SMUDGE: '1', REF: '${{ inputs.ref }}' }
+        run: |
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "not a ref name"; exit 1; }
+          sudo mkdir -p /opt/s5 /opt/s5jax && sudo chown "$(id -u):$(id -g)" /opt/s5 /opt/s5jax
+          git clone -q --depth 1 --branch "$REF" "https://x-access-token:${T}@github.com/Kofi55533/siedler-sim-rs.git" /opt/s5/siedler-sim-rs
+          echo "repo $(git -C /opt/s5/siedler-sim-rs rev-parse --short HEAD)"
+          for try in 1 2 3; do gh release download s5jax-data-v1 -R Kofi55533/siedler-data -D /opt/s5jax -p 's5jax-data.tar.xz' --clobber >/dev/null && break; sleep 20; done
+          xz -dc /opt/s5jax/s5jax-data.tar.xz | tar -xf - -C /opt/s5jax rl_exports && rm /opt/s5jax/s5jax-data.tar.xz
+          python -m pip install -q "jax[cpu]==0.12.1" "flax==0.12.12" "optax==0.2.9" "numpy==2.2.3" >/dev/null 2>&1 \
+            || python -m pip install -q "jax[cpu]" flax optax numpy >/dev/null
+      - name: Fuzz
+        env: { S: '${{ matrix.shard }}', N: '${{ inputs.steps }}' }
+        run: |
+          set +e
+          [[ "$N" =~ ^[0-9]+$ ]] || N=2000
+          # shards alternate 1v1 / 2v2 and the share of bot-driven players
+          if [ $((S % 2)) = 0 ]; then pl="--players 2 --team-size 1"; else pl="--players 4 --team-size 2"; fi
+          bot=$(awk "BEGIN{print ($S % 4) * 0.25}")
+          cd /opt/s5/siedler-sim-rs/python
+          python -m s5jax.fuzz_invariants --rl-exports /opt/s5jax/rl_exports --seed $S --envs 32 --steps $N $pl --bot-share $bot > $RUNNER_TEMP/out.txt 2>&1
+          st=$?
+          grep -E '^FAIL|^fuzz seed|^action types|^FAILED|^all invariants' $RUNNER_TEMP/out.txt
+          [ "$st" = 0 ] || grep -E '^Traceback|^  File "|^[A-Za-z]*(Error|Exception)' $RUNNER_TEMP/out.txt | sed -E 's/^([A-Za-z]*(Error|Exception)):.*/\1/' | tail -12
+          { echo "### shard $S ($pl, bot $bot): exit $st"; echo '```'; grep -E '^FAIL|^fuzz seed|^FAILED|^all invariants' $RUNNER_TEMP/out.txt | tail -20; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $st
