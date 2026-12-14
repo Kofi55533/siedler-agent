@@ -1,0 +1,142 @@
+{
+ "tag": "zhd-r4",
+ "prefix": "r4a",
+ "ref": "ci/zhd-r3",
+ "jobs": [
+  {
+   "name": "long-strict-s1-g1500",
+   "features": "ab-strict-lookahead",
+   "seed": 1,
+   "gens": 1500,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": "--check-self-replay"
+  },
+  {
+   "name": "long-nolink-s1-g1500",
+   "features": "ab-no-cell-link",
+   "seed": 1,
+   "gens": 1500,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": "--check-self-replay"
+  },
+  {
+   "name": "long-strictnolink-s1-g1500",
+   "features": "ab-strict-lookahead,ab-no-cell-link",
+   "seed": 1,
+   "gens": 1500,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": "--check-self-replay"
+  },
+  {
+   "name": "std-s1",
+   "features": "",
+   "seed": 1,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "std-s2",
+   "features": "",
+   "seed": 2,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "std-s3",
+   "features": "",
+   "seed": 3,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "strict-s1",
+   "features": "ab-strict-lookahead",
+   "seed": 1,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "strict-s2",
+   "features": "ab-strict-lookahead",
+   "seed": 2,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "strict-s3",
+   "features": "ab-strict-lookahead",
+   "seed": 3,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "nolink-s1",
+   "features": "ab-no-cell-link",
+   "seed": 1,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "nolink-s2",
+   "features": "ab-no-cell-link",
+   "seed": 2,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "nolink-s3",
+   "features": "ab-no-cell-link",
+   "seed": 3,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "strictnolink-s1",
+   "features": "ab-strict-lookahead,ab-no-cell-link",
+   "seed": 1,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "strictnolink-s2",
+   "features": "ab-strict-lookahead,ab-no-cell-link",
+   "seed": 2,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  },
+  {
+   "name": "strictnolink-s3",
+   "features": "ab-strict-lookahead,ab-no-cell-link",
+   "seed": 3,
+   "gens": 250,
+   "seat": 0,
+   "keep_shards": 0,
+   "extra": ""
+  }
+ ]
+}

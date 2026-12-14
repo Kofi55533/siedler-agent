@@ -1,0 +1,81 @@
+name: zhd-evo
+# Zero-human-data evolution runs of a private siedler-sim-rs ref on up to 20 runners: one job per entry of the pushed
+# branch's zhd/matrix.json ({tag, prefix, ref, jobs: [{name, features, seed, gens, seat, keep_shards, extra}]}).
+# Each job clones the ref with PRIVATE_REPO_TOKEN, builds s5fast_evo, evolves on the repo scenario and uploads the
+# run (summary, archive, verify candidates, stats, optional shards) as <prefix>-<name>.tgz to the PRIVATE prerelease
+# <tag> of Kofi55533/siedler-data. Nothing is uploaded here; the log shows build status and count lines only.
+on:
+  push:
+    branches: ['zhd/**']
+permissions: { contents: read }
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+      ref: ${{ steps.m.outputs.ref }}
+      tag: ${{ steps.m.outputs.tag }}
+      prefix: ${{ steps.m.outputs.prefix }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1, sparse-checkout: zhd }
+      - id: m
+        run: |
+          ref=$(jq -r .ref zhd/matrix.json); tag=$(jq -r .tag zhd/matrix.json); prefix=$(jq -r .prefix zhd/matrix.json)
+          for v in "$ref" "$tag" "$prefix"; do [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "bad name"; exit 1; }; done
+          echo "jobs=$(jq -c .jobs zhd/matrix.json)" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"; echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+  evo:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    env:
+      R: /opt/s5/siedler-sim-rs
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      - name: repo
+        env: { T: '${{ secrets.PRIVATE_REPO_TOKEN }}', GIT_LFS_SKIP_SMUDGE: '1', REF: '${{ needs.plan.outputs.ref }}' }
+        run: |
+          sudo mkdir -p /opt/s5 && sudo chown "$(id -u):$(id -g)" /opt/s5
+          git clone -q --depth 1 --branch "$REF" "https://x-access-token:${T}@github.com/Kofi55533/siedler-sim-rs.git" $R
+          echo "repo $(git -C $R rev-parse --short HEAD) nproc $(nproc)"
+      - name: build
+        env: { F: '${{ matrix.features }}' }
+        run: |
+          cd $R/crates/s5fast
+          [[ "$F" =~ ^[a-z0-9,-]*$ ]] || { echo "bad features"; exit 1; }
+          if [ -n "$F" ]; then cargo build -q --release --bin s5fast_evo --features "$F" > /tmp/build.txt 2>&1; else cargo build -q --release --bin s5fast_evo > /tmp/build.txt 2>&1; fi \
+            || { echo "build failed"; grep -E '^error' -A3 /tmp/build.txt | grep -v '^ *[0-9]* |' | head -20; exit 1; }
+          echo "built"
+      - name: evolve
+        env: { SEAT: '${{ matrix.seat }}', GENS: '${{ matrix.gens }}', SEED: '${{ matrix.seed }}', EXTRA: '${{ matrix.extra }}' }
+        run: |
+          [[ "$SEAT$GENS$SEED" =~ ^[0-9]+$ ]] && [[ "$EXTRA" =~ ^[a-z0-9\ -]*$ ]] || { echo "bad args"; exit 1; }
+          $R/crates/s5fast/target/release/s5fast_evo --scenario $R/_tmp_status/v5/ws_bc_full_40m_v5.json --out /tmp/run \
+            --seat $SEAT --threads "$(nproc)" --generations $GENS --pop 192 --horizons 20,30,40 --seed $SEED \
+            --verify-count 24 $EXTRA > /tmp/evo.txt 2>&1; st=$?
+          grep -E 'DONE|self-replay|self_replay' /tmp/evo.txt | tail -n 3 || true
+          echo "exit $st"; exit $st
+      - name: stats and pack
+        env: { KEEP: '${{ matrix.keep_shards }}', N: '${{ matrix.name }}' }
+        run: |
+          python3 $R/tools/zhd_run_stats.py /tmp/stats.json /tmp/run > /dev/null
+          mkdir -p /tmp/out/$N && cp /tmp/run/summary.json /tmp/run/archive.json /tmp/run/verify_candidates.json /tmp/stats.json /tmp/evo.txt /tmp/out/$N/
+          for f in $(ls /tmp/run/shards | head -n "$KEEP"); do cp "/tmp/run/shards/$f" /tmp/out/$N/; done
+          nproc > /tmp/out/$N/nproc.txt; git -C $R rev-parse HEAD > /tmp/out/$N/ref_sha.txt
+          tar czf /tmp/up.tgz -C /tmp/out $N && ls -la /tmp/up.tgz | awk '{print "packed", $5, "bytes"}'
+      - name: upload (private)
+        env: { GH_TOKEN: '${{ secrets.PRIVATE_REPO_TOKEN }}', TAG: '${{ needs.plan.outputs.tag }}', P: '${{ needs.plan.outputs.prefix }}', N: '${{ matrix.name }}' }
+        run: |
+          D=Kofi55533/siedler-data
+          mv /tmp/up.tgz "/tmp/$P-$N.tgz"
+          gh release view "$TAG" -R $D >/dev/null 2>&1 || gh release create "$TAG" -R $D --prerelease --title "$TAG" --notes "zhd evo runs (transient)" >/dev/null 2>&1 || true
+          for i in 1 2 3 4 5; do gh release upload "$TAG" -R $D --clobber "/tmp/$P-$N.tgz" >/dev/null 2>&1 && { echo uploaded; exit 0; }; sleep $((i*10)); done
+          echo "upload failed"; exit 1
