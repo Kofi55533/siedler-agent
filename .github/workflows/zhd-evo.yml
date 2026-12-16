@@ -1,0 +1,61 @@
+name: zhd-evo
+# Runs zero-human-data s5fast_evo on a private siedler-sim-rs ref using public runner minutes.
+# Never prints proprietary data; uploads only evolution stats, archive, verify candidates, and requested tail shards.
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: 'siedler-sim-rs ref', default: 'ci/zhd-r4', required: true }
+      run_name: { description: 'artifact name', default: 'zhd-r4-s0-g1500', required: true }
+      gens: { description: 'generations', default: '1500', required: true }
+      seat: { description: 'solo seat (0 or 1)', default: '0', required: true }
+      seed: { description: 'RNG seed', default: '1', required: true }
+      verify_count: { description: 'verify candidates count', default: '24', required: true }
+      keep_tail_shards: { description: 'tail shard files to upload', default: '2', required: true }
+      extra: { description: 'extra s5fast_evo flags', default: '--check-self-replay --eval-bc-ref', required: false }
+
+permissions:
+  contents: read
+
+jobs:
+  evolve:
+    name: ${{ inputs.run_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Checkout private siedler-sim-rs
+        env:
+          T: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          GIT_LFS_SKIP_SMUDGE: '1'
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "invalid ref"; exit 1; }
+          git clone -q --depth 1 --branch "$REF" "https://x-access-token:${T}@github.com/Kofi55533/siedler-sim-rs.git" sim
+          echo "checked out $(git -C sim rev-parse --short HEAD)"
+      - name: Build s5fast_evo
+        working-directory: sim/crates/s5fast
+        run: cargo build --release --bin s5fast_evo 2>&1 | tail -n 20
+      - name: Evolve
+        working-directory: sim
+        run: |
+          nproc
+          crates/s5fast/target/release/s5fast_evo             --scenario _tmp_status/v5/ws_bc_full_40m_v5.json             --out run             --seat "${{ inputs.seat }}"             --threads "$(nproc)"             --generations "${{ inputs.gens }}"             --pop 192             --horizons 20,30,40             --seed "${{ inputs.seed }}"             --verify-count "${{ inputs.verify_count }}"             ${{ inputs.extra }} 2>&1 | tail -n 80
+      - name: Stats
+        working-directory: sim
+        run: python3 tools/zhd_run_stats.py stats.json run
+      - name: Pack artifacts
+        working-directory: sim
+        run: |
+          mkdir -p out
+          cp run/summary.json run/archive.json run/verify_candidates.json stats.json out/
+          K="${{ inputs.keep_tail_shards }}"
+          if [ "$K" -gt 0 ]; then
+            for f in $(ls run/shards | tail -n "$K"); do cp "run/shards/$f" out/; done
+          fi
+          nproc > out/nproc.txt
+          ls -lh out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.run_name }}
+          path: sim/out
+          retention-days: 14
