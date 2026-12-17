@@ -1,0 +1,92 @@
+name: zhd-v9-fleet
+# Runs 20 parallel zero-human-data s5fast_evo v9 seeds (80 vCPUs: 10x Seat 0 + 10x Seat 1)
+# on public runner minutes against private siedler-sim-rs ref `opus/siedler`.
+# Never prints proprietary data; uploads only curated ZHD evolution archives, shards, checkpoints, and BC parity logs.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'siedler-sim-rs branch or tag'
+        default: 'opus/siedler'
+        required: true
+      max_minutes:
+        description: 'Soft compute budget per runner (minutes, max ~310)'
+        default: '300'
+        required: true
+      gens:
+        description: 'Max generations per seed'
+        default: '10000'
+        required: true
+      pop:
+        description: 'Population per generation'
+        default: '256'
+        required: true
+      run_tag:
+        description: 'Artifact prefix tag'
+        default: 'v9_w1'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  evolve:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include:
+          # 14x Deep 40m-only Wintersturm 1v1 Boom & Pop-Cap Conversion (7x Seat 0 + 7x Seat 1)
+          - { name: "s0_h40_01", seat: 0, seed: 91001, horizons: "40" }
+          - { name: "s1_h40_01", seat: 1, seed: 92001, horizons: "40" }
+          - { name: "s0_h40_02", seat: 0, seed: 91002, horizons: "40" }
+          - { name: "s1_h40_02", seat: 1, seed: 92002, horizons: "40" }
+          - { name: "s0_h40_03", seat: 0, seed: 91003, horizons: "40" }
+          - { name: "s1_h40_03", seat: 1, seed: 92003, horizons: "40" }
+          - { name: "s0_h40_04", seat: 0, seed: 91004, horizons: "40" }
+          - { name: "s1_h40_04", seat: 1, seed: 92004, horizons: "40" }
+          - { name: "s0_h40_05", seat: 0, seed: 91005, horizons: "40" }
+          - { name: "s1_h40_05", seat: 1, seed: 92005, horizons: "40" }
+          - { name: "s0_h40_06", seat: 0, seed: 91006, horizons: "40" }
+          - { name: "s1_h40_06", seat: 1, seed: 92006, horizons: "40" }
+          - { name: "s0_h40_07", seat: 0, seed: 91007, horizons: "40" }
+          - { name: "s1_h40_07", seat: 1, seed: 92007, horizons: "40" }
+          # 6x Multi-Horizon 20,30,40m Curriculum Diversity (3x Seat 0 + 3x Seat 1)
+          - { name: "s0_multi_08", seat: 0, seed: 91008, horizons: "20,30,40" }
+          - { name: "s1_multi_08", seat: 1, seed: 92008, horizons: "20,30,40" }
+          - { name: "s0_multi_09", seat: 0, seed: 91009, horizons: "20,30,40" }
+          - { name: "s1_multi_09", seat: 1, seed: 92009, horizons: "20,30,40" }
+          - { name: "s0_multi_10", seat: 0, seed: 91010, horizons: "20,30,40" }
+          - { name: "s1_multi_10", seat: 1, seed: 92010, horizons: "20,30,40" }
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Checkout private siedler-sim-rs
+        env:
+          T: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          GIT_LFS_SKIP_SMUDGE: '1'
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "invalid ref"; exit 1; }
+          git clone -q --depth 1 --branch "$REF" "https://x-access-token:${T}@github.com/Kofi55533/siedler-sim-rs.git" sim
+          echo "checked out $(git -C sim rev-parse --short HEAD) on $(nproc) vCPUs"
+      - name: Build s5fast_evo & s5fast_export_bc
+        working-directory: sim/crates/s5fast
+        env:
+          RUSTFLAGS: "-C target-cpu=native"
+        run: |
+          cargo build --release --locked --bin s5fast_evo --bin s5fast_export_bc 2>&1 | tail -n 25
+      - name: Run v9 evolution + curation + BC strict check
+        working-directory: sim
+        run: |
+          python3 -u tools/zhd_v9_ci_runner.py             --evo-bin crates/s5fast/target/release/s5fast_evo             --export-bin crates/s5fast/target/release/s5fast_export_bc             --scenario _tmp_status/v5/ws_bc_full_40m_v5.json             --run-dir run             --out-dir out             --seat "${{ matrix.seat }}"             --seed "${{ matrix.seed }}"             --horizons "${{ matrix.horizons }}"             --gens "${{ inputs.gens }}"             --pop "${{ inputs.pop }}"             --threads "$(nproc)"             --checkpoint-every 50             --verify-count 48             --per-stratum-cap 2500             --max-minutes "${{ inputs.max_minutes }}"
+      - name: Upload curated v9 artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.run_tag }}_${{ matrix.name }}_s${{ matrix.seed }}
+          path: sim/out
+          retention-days: 30
+          if-no-files-found: warn
