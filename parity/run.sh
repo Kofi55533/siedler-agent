@@ -9,7 +9,7 @@ export GH_TOKEN=$T GIT_LFS_SKIP_SMUDGE=1
 [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "invalid ref"; exit 1; }
 t0=$(date +%s); took(){ echo "$1: $(( $(date +%s) - t0 )) s"; }
 
-if [[ $KIND == s5clean || $KIND == s5rl ]]; then
+if [[ $KIND == s5clean || $KIND == s5rl || $KIND == ignored ]]; then
   "$HERE/../scripts/s5-setup.sh" "$REF" 0
 else
   sudo mkdir -p "$S5" && sudo chown "$(id -u):$(id -g)" "$S5"
@@ -28,15 +28,16 @@ cd "$S5_REPO"
 lib(){ cargo rustc -q --release --manifest-path "crates/$1/Cargo.toml" --lib --crate-type cdylib > "$W/build-$1.txt" 2>&1 \
   || { echo "build of $1 failed"; grep -E '^error' "$W/build-$1.txt" | head; exit 1; }
   find "crates/$1/target/release" target/release -maxdepth 1 -name "lib$1.so" -exec cp {} "$W/lib/" \; 2>/dev/null || true; [ -f "$W/lib/lib$1.so" ]; }
+bundle(){ gh api "repos/Kofi55533/siedler-data/contents/fast-parity/bundle.tar.xz?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" | tar -xJf - -C "$W"; }
 packages(){
   python3 -m venv "$W/venv"
   "$W/venv/bin/pip" -q install numpy torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple > "$W/pip.txt" 2>&1 || { echo "pip failed"; exit 1; }
-  gh api "repos/Kofi55533/siedler-data/contents/fast-parity/bundle.tar.xz?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" | tar -xJf - -C "$W"
+  bundle
 }
 tests(){ # name, command...: result lines and failing test names only
   local name=$1 st=0; shift
   "$@" > "$W/$name.txt" 2>&1 || st=$?
-  grep -E '^test result|^Ran |^OK|^FAILED|^FAIL:|^ERROR:|^error(\[|:)|^test .*FAILED|^    [a-z_0-9:]+$' "$W/$name.txt" | grep -v ' 0 passed; 0 failed' | cut -c1-160 | tail -40 || true
+  grep -E '^test result|^Ran |^OK|^FAILED|^FAIL:|^ERROR:|^error(\[|:)|^test .*FAILED|^[0-9]+ duels: |^fights without|^    [a-z_0-9:]+$' "$W/$name.txt" | grep -v ' 0 passed; 0 failed' | cut -c1-160 | tail -40 || true
   echo "$name exit $st"; return $st
 }
 mkdir -p "$W/lib"
@@ -60,6 +61,12 @@ case $KIND in
     tests s5fast cargo test --release --manifest-path crates/s5fast/Cargo.toml ;;
   s5clean|s5rl)
     tests "$KIND" cargo test --release --manifest-path "crates/$KIND/Cargo.toml" ;;
+  ignored)
+    bundle; export S5FAST_COMBAT_SCENARIO=$W/ws25u.json st=0
+    for t in fast_combat rare_actions wintersturm_1v1; do
+      tests $t cargo test --release --manifest-path crates/s5rl/Cargo.toml --test $t -- --ignored --nocapture || st=1
+    done
+    took done; exit $st ;;
   python)
     packages; lib s5fast; lib s5rl; mkdir -p crates/s5fast/target/release crates/s5rl/target/release
     cp -n "$W/lib/libs5fast.so" crates/s5fast/target/release/; cp -n "$W/lib/libs5rl.so" crates/s5rl/target/release/

@@ -10,5 +10,5 @@ for kind in ("clean", "fast"):
         for i in range(int(env[f"{kind.upper()}_RUNNERS"])):
             jobs.append(dict(name=f"{kind}-{i:02}", kind=kind, seed=seed + 4 * games * i, games=games))
 if "tests" in kinds:
-    jobs += [dict(name=f"test-{t}", kind=t, seed=0, games=0) for t in ("s5fast", "s5clean", "s5rl", "python")]
+    jobs += [dict(name=f"test-{t}", kind=t, seed=0, games=0) for t in ("s5fast", "s5clean", "s5rl", "python", "ignored")]
 print("matrix=" + json.dumps({"include": jobs}))
