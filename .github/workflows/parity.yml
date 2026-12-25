@@ -1,0 +1,35 @@
+name: fast-clean-parity
+# Compares the two engines of a private siedler-sim-rs ref (s5fast against s5clean): whole war games with the same
+# policy in both, and the test suites. A push to this branch runs what parity/request.env asks for.
+# The log holds counts and test names only; game results are uploaded encrypted.
+on:
+  push:
+    branches: ['claude/focused-thompson-epgw88']
+    paths: ['parity/**', '.github/workflows/parity.yml']
+permissions: { contents: read }
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { matrix: '${{ steps.plan.outputs.matrix }}', ref: '${{ steps.plan.outputs.ref }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        run: |
+          set -a; source parity/request.env; set +a
+          python3 parity/plan.py >> "$GITHUB_OUTPUT"; echo "ref=$REF" >> "$GITHUB_OUTPUT"
+  run:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        env: { T: '${{ secrets.PRIVATE_REPO_TOKEN }}', REF: '${{ needs.plan.outputs.ref }}' }
+        run: parity/run.sh ${{ matrix.kind }} ${{ matrix.seed }} ${{ matrix.games }}
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.games > 0
+        with: { name: '${{ matrix.name }}', path: '${{ runner.temp }}/w/out', retention-days: 5, if-no-files-found: warn }
