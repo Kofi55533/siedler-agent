@@ -29,7 +29,9 @@ cd "$S5_REPO"
 lib(){ cargo rustc -q --release --manifest-path "crates/$1/Cargo.toml" --lib --crate-type cdylib > "$W/build-$1.txt" 2>&1 \
   || { echo "build of $1 failed"; grep -E '^error' "$W/build-$1.txt" | head; exit 1; }
   find "crates/$1/target/release" target/release -maxdepth 1 -name "lib$1.so" -exec cp {} "$W/lib/" \; 2>/dev/null || true; [ -f "$W/lib/lib$1.so" ]; }
-bundle(){ gh api "repos/Kofi55533/siedler-data/contents/fast-parity/bundle.tar.xz?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" | tar -xJf - -C "$W"; }
+bundle(){ gh api "repos/Kofi55533/siedler-data/contents/fast-parity/bundle.tar.xz?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" | tar -xJf - -C "$W"
+  exports; }
+exports(){ gh api "repos/Kofi55533/siedler-data/contents/fast-parity/exports.tar.xz?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" | tar -xJf - -C "$W"; export S5PUFFER_EXPORTS=$W/exp; }
 packages(){
   python3 -m venv "$W/venv"
   "$W/venv/bin/pip" -q install numpy torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple > "$W/pip.txt" 2>&1 || { echo "pip failed"; exit 1; }
@@ -50,7 +52,7 @@ case $KIND in
     cd "$W"; pids=()
     for k in 0 1 2 3; do
       s=$((SEED + k * GAMES))
-      venv/bin/python warr.py $KIND lib bc1_bc.pt ws25v.json 25 $s "$GAMES" "g$s.json" > "g$s.log" 2>&1 & pids+=($!)
+      venv/bin/python warr.py $KIND lib bc1_bc.pt exp/ws25w.json 25 $s "$GAMES" "g$s.json" > "g$s.log" 2>&1 & pids+=($!)
     done
     st=0; for p in "${pids[@]}"; do wait "$p" || st=1; done
     grep -hoE '^[A-Za-z]*(Error|Exception)|panicked at' g*.log | sort | uniq -c || true
@@ -60,11 +62,12 @@ case $KIND in
     done
     echo "$KIND: $(ls g*.json | wc -l) of 4 batches with $GAMES games"; took done; exit $st ;;
   s5fast)
+    exports; python3 -m venv "$W/venv"; "$W/venv/bin/pip" -q install numpy > "$W/pip.txt" 2>&1; export PATH="$W/venv/bin:$PATH"
     tests s5fast cargo test --release --manifest-path crates/s5fast/Cargo.toml ;;
   s5clean|s5rl)
     tests "$KIND" cargo test --release --manifest-path "crates/$KIND/Cargo.toml" ;;
   ignored)
-    bundle; export S5FAST_COMBAT_SCENARIO=$W/ws25v.json S5_WS_SCENARIO=$W/ws25v.json st=0
+    bundle; export S5FAST_COMBAT_SCENARIO=$W/exp/ws25w.json S5_WS_SCENARIO=$W/exp/ws25w.json st=0
     for t in fast_combat rare_actions wintersturm_1v1; do
       tests $t cargo test --release --manifest-path crates/s5rl/Cargo.toml --test $t -- --ignored --nocapture --skip tick0_pregame_forbidden_rules_and_enemy_starts_parity_no_fow_leak || st=1
     done
@@ -73,7 +76,7 @@ case $KIND in
   python)
     packages; lib s5fast; lib s5rl; mkdir -p crates/s5fast/target/release crates/s5rl/target/release
     cp -n "$W/lib/libs5fast.so" crates/s5fast/target/release/; cp -n "$W/lib/libs5rl.so" crates/s5rl/target/release/
-    export S5PUFFER_TEST_SCENARIO=$W/ws25v.json; st=0
+    export S5PUFFER_TEST_SCENARIO=$W/exp/ws25w.json; st=0
     for t in test_obs_compact test_pipeline test_fidelity_parity; do tests $t "$W/venv/bin/python" -m unittest "python.s5puffer.$t" || st=1; done
     took done; exit $st ;;
 esac
