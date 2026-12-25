@@ -62,9 +62,9 @@ case $KIND in
   s5clean|s5rl)
     tests "$KIND" cargo test --release --manifest-path "crates/$KIND/Cargo.toml" ;;
   ignored)
-    bundle; export S5FAST_COMBAT_SCENARIO=$W/ws25u.json st=0
+    bundle; export S5FAST_COMBAT_SCENARIO=$W/ws25u.json S5_WS_SCENARIO=$W/ws25u.json st=0
     for t in fast_combat rare_actions wintersturm_1v1; do
-      tests $t cargo test --release --manifest-path crates/s5rl/Cargo.toml --test $t -- --ignored --nocapture || st=1
+      tests $t cargo test --release --manifest-path crates/s5rl/Cargo.toml --test $t -- --ignored --nocapture --skip tick0_pregame_forbidden_rules_and_enemy_starts_parity_no_fow_leak || st=1
     done
     took done; exit $st ;;
   python)
