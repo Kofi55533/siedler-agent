@@ -9,15 +9,16 @@ export GH_TOKEN=$T GIT_LFS_SKIP_SMUDGE=1
 [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "invalid ref"; exit 1; }
 t0=$(date +%s); took(){ echo "$1: $(( $(date +%s) - t0 )) s"; }
 
-if [[ $KIND == s5clean || $KIND == s5rl || $KIND == ignored ]]; then
+if [[ $KIND == s5clean || $KIND == s5rl ]]; then
   "$HERE/../scripts/s5-setup.sh" "$REF" 0
 else
   sudo mkdir -p "$S5" && sudo chown "$(id -u):$(id -g)" "$S5"
-  git clone -q --depth 1 --branch "$REF" "https://x-access-token:${T}@github.com/Kofi55533/siedler-sim-rs.git" "$S5_REPO"
+  git init -q "$S5_REPO"; git -C "$S5_REPO" remote add origin "https://x-access-token:${T}@github.com/Kofi55533/siedler-sim-rs.git"
+  git -C "$S5_REPO" fetch -q --depth 1 origin "$REF"; git -C "$S5_REPO" checkout -q FETCH_HEAD
   rustup toolchain install 1.99.0 --profile minimal >/dev/null 2>&1
 fi
 echo "repo $(git -C "$S5_REPO" rev-parse --short HEAD) on $(nproc) cores"
-if [[ $KIND == clean || $KIND == python ]]; then
+if [[ $KIND == clean || $KIND == python || $KIND == ignored ]]; then
   mkdir -p "$S5/dl" "$S5_GAME"
   for try in 1 2 3; do gh release download data-v2 -R Kofi55533/siedler-data -D "$S5/dl" -p 'game.tzst*' --clobber >/dev/null && break; sleep 20; done
   cat "$S5"/dl/game.tzst.* | zstd -dcq | tar -xf - -C "$S5_GAME"; rm -r "$S5/dl"
@@ -38,6 +39,7 @@ tests(){ # name, command...: result lines and failing test names only
   local name=$1 st=0; shift
   "$@" > "$W/$name.txt" 2>&1 || st=$?
   grep -E '^test result|^Ran |^OK|^FAILED|^FAIL:|^ERROR:|^error(\[|:)|^test .*FAILED|^[0-9]+ duels: |^fights without|^    [a-z_0-9:]+$' "$W/$name.txt" | grep -v ' 0 passed; 0 failed' | cut -c1-160 | tail -40 || true
+  awk '/^test result/{p+=$4;f+=$6;g+=$8}END{if(p+f+g)print "'"$name"': "p" passed, "f" failed, "g" ignored"}' "$W/$name.txt"
   echo "$name exit $st"; return $st
 }
 mkdir -p "$W/lib"
@@ -66,6 +68,7 @@ case $KIND in
     for t in fast_combat rare_actions wintersturm_1v1; do
       tests $t cargo test --release --manifest-path crates/s5rl/Cargo.toml --test $t -- --ignored --nocapture --skip tick0_pregame_forbidden_rules_and_enemy_starts_parity_no_fow_leak || st=1
     done
+    mkdir -p "$W/out"; grep -E ': fast |: undecided|duels: |without an end' "$W/fast_combat.txt" | xz | openssl smime -encrypt -aes256 -binary -outform DER -out "$W/out/combat.xz.cms" "$HERE/cert.pem"
     took done; exit $st ;;
   python)
     packages; lib s5fast; lib s5rl; mkdir -p crates/s5fast/target/release crates/s5rl/target/release

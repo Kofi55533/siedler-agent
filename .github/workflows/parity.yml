@@ -28,8 +28,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run
-        env: { T: '${{ secrets.PRIVATE_REPO_TOKEN }}', REF: '${{ needs.plan.outputs.ref }}' }
+        env: { T: '${{ secrets.PRIVATE_REPO_TOKEN }}', REF: '${{ matrix.ref || needs.plan.outputs.ref }}' }
         run: parity/run.sh ${{ matrix.kind }} ${{ matrix.seed }} ${{ matrix.games }}
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.games > 0
+        if: always() && (matrix.games > 0 || matrix.kind == 'ignored')
         with: { name: '${{ matrix.name }}', path: '${{ runner.temp }}/w/out', retention-days: 5, if-no-files-found: warn }
