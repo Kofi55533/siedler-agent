@@ -1,0 +1,132 @@
+name: evo-duel
+# Searches build-ups that beat each other in s5fast: rounds of independent islands that exchange their best plans in
+# between, then a tournament. The log holds counts and timings only; all files are encrypted.
+on:
+  push:
+    branches: ['claude/focused-thompson-epgw88']
+    paths: ['evo/duel.env']
+permissions: { contents: read }
+env: { T: '${{ secrets.PRIVATE_REPO_TOKEN }}' }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs: { islands: '${{ steps.m.outputs.islands }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: source evo/duel.env; echo "islands=$(seq -s, 1 "$ISLANDS" | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
+      - run: evo/duel.sh build
+      - uses: actions/upload-artifact@v4
+        with: { name: bin, path: '${{ runner.temp }}/w/out', retention-days: 5, if-no-files-found: error }
+  round1:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        island: ${{ fromJSON(needs.build.outputs.islands) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bin, path: '${{ runner.temp }}/w/in' }
+      - run: evo/duel.sh round 1 ${{ matrix.island }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'plans-1-${{ matrix.island }}', path: '${{ runner.temp }}/w/out', retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'result-1-${{ matrix.island }}', path: '${{ runner.temp }}/w/res', retention-days: 30 }
+  round2:
+    needs: [build, round1]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        island: ${{ fromJSON(needs.build.outputs.islands) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bin, path: '${{ runner.temp }}/w/in' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'plans-1-*', merge-multiple: true, path: '${{ runner.temp }}/w/in' }
+      - run: evo/duel.sh round 2 ${{ matrix.island }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'plans-2-${{ matrix.island }}', path: '${{ runner.temp }}/w/out', retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'result-2-${{ matrix.island }}', path: '${{ runner.temp }}/w/res', retention-days: 30 }
+  round3:
+    needs: [build, round2]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        island: ${{ fromJSON(needs.build.outputs.islands) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bin, path: '${{ runner.temp }}/w/in' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'plans-2-*', merge-multiple: true, path: '${{ runner.temp }}/w/in' }
+      - run: evo/duel.sh round 3 ${{ matrix.island }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'plans-3-${{ matrix.island }}', path: '${{ runner.temp }}/w/out', retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'result-3-${{ matrix.island }}', path: '${{ runner.temp }}/w/res', retention-days: 30 }
+  round4:
+    needs: [build, round3]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        island: ${{ fromJSON(needs.build.outputs.islands) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bin, path: '${{ runner.temp }}/w/in' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'plans-3-*', merge-multiple: true, path: '${{ runner.temp }}/w/in' }
+      - run: evo/duel.sh round 4 ${{ matrix.island }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'plans-4-${{ matrix.island }}', path: '${{ runner.temp }}/w/out', retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'result-4-${{ matrix.island }}', path: '${{ runner.temp }}/w/res', retention-days: 30 }
+  round5:
+    needs: [build, round4]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        island: ${{ fromJSON(needs.build.outputs.islands) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bin, path: '${{ runner.temp }}/w/in' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'plans-4-*', merge-multiple: true, path: '${{ runner.temp }}/w/in' }
+      - run: evo/duel.sh round 5 ${{ matrix.island }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'plans-5-${{ matrix.island }}', path: '${{ runner.temp }}/w/out', retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'result-5-${{ matrix.island }}', path: '${{ runner.temp }}/w/res', retention-days: 30 }
+  final:
+    needs: [build, round5]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bin, path: '${{ runner.temp }}/w/in' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'plans-5-*', merge-multiple: true, path: '${{ runner.temp }}/w/in' }
+      - run: evo/duel.sh final
+      - uses: actions/upload-artifact@v4
+        with: { name: 'result-final', path: '${{ runner.temp }}/w/res', retention-days: 30 }
