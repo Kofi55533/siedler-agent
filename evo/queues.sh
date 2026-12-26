@@ -19,7 +19,8 @@ gh api "repos/Kofi55533/siedler-data/contents/fast-parity/queues.tar.xz?ref=clau
 echo "setup $SECONDS s"
 cd "$S5_REPO"
 cargo build -q --release --manifest-path crates/s5rl/Cargo.toml --bin s5rl_verify_queue > "$W/build.txt" 2>&1 || { echo "build failed"; grep -E '^error' "$W/build.txt" | cut -c1-160 | head; exit 1; }
-BIN=$(find crates/s5rl/target/release target/release -maxdepth 1 -name s5rl_verify_queue 2>/dev/null | head -1)
+BIN=crates/s5rl/target/release/s5rl_verify_queue; [ -x "$BIN" ] || BIN=target/release/s5rl_verify_queue
+[ -x "$BIN" ] || { echo "no binary"; exit 1; }
 echo "built $SECONDS s"
 if [ "$ENGINE" != "$QUEUES" ]; then export S5RL_FOREIGN_QUEUE=1; fi
 st=0
