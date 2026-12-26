@@ -31,7 +31,12 @@ lib(){ cargo rustc -q --release --manifest-path "crates/$1/Cargo.toml" --lib --c
   find "crates/$1/target/release" target/release -maxdepth 1 -name "lib$1.so" -exec cp {} "$W/lib/" \; 2>/dev/null || true; [ -f "$W/lib/lib$1.so" ]; }
 bundle(){ gh api "repos/Kofi55533/siedler-data/contents/fast-parity/bundle.tar.xz?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" | tar -xJf - -C "$W"
   exports; }
-exports(){ gh api "repos/Kofi55533/siedler-data/contents/fast-parity/exports.tar.xz?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" | tar -xJf - -C "$W"; export S5PUFFER_EXPORTS=$W/exp; }
+exports(){ gh api "repos/Kofi55533/siedler-data/contents/fast-parity/exports.tar.xz?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" | tar -xJf - -C "$W"; export S5PUFFER_EXPORTS=$W/exp
+  # a rule that scenario.py of the tested commit sets and the stored scenario does not have yet
+  if grep -q hq_queue_spread "$S5_REPO/python/s5puffer/scenario.py"; then
+    sed -i -E 's/"hq_queue_ticks": ?11/"hq_queue_ticks": 10, "hq_queue_spread": 2/' "$W/exp/ws25w.json"
+    grep -q hq_queue_spread "$W/exp/ws25w.json" || { echo "scenario not updated"; exit 1; }
+  fi; }
 packages(){
   python3 -m venv "$W/venv"
   "$W/venv/bin/pip" -q install numpy torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple > "$W/pip.txt" 2>&1 || { echo "pip failed"; exit 1; }
