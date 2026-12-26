@@ -1,0 +1,28 @@
+name: evo-queues
+# Replays recorded build queues of the peacetime search in s5clean, for an old and a new engine build.
+# The log holds timings only; results are uploaded encrypted.
+on:
+  push:
+    branches: ['claude/focused-thompson-epgw88']
+    paths: ['evo/queues.env']
+permissions: { contents: read }
+jobs:
+  replay:
+    name: ${{ matrix.engine }}-${{ matrix.queues }}-s${{ matrix.seat }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        seat: [0, 1]
+        engine: [old, new]
+        queues: [old, new]
+        exclude: [{ engine: old, queues: new }]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay
+        env: { T: '${{ secrets.PRIVATE_REPO_TOKEN }}' }
+        run: evo/queues.sh ${{ matrix.engine }} ${{ matrix.queues }} ${{ matrix.seat }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: '${{ matrix.engine }}-${{ matrix.queues }}-s${{ matrix.seat }}', path: '${{ runner.temp }}/w/out', retention-days: 5, if-no-files-found: warn }
