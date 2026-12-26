@@ -14,6 +14,9 @@ for ref in env.get("FAST_REFS", "").split():
     games = int(env["FAST_GAMES"])
     for i in range(int(env["FAST_RUNNERS"])):
         jobs.append(dict(name=f"cmp-{ref[:9]}{ref[40:].replace('+', '-')}-{i:02}", kind="fast", seed=seed + 4 * games * i, games=games, ref=ref))
+if "duel" in kinds:
+    for i in range(int(env["DUEL_RUNNERS"])):
+        jobs.append(dict(name=f"duel-{i:02}", kind="duel", seed=int(env["DUEL_SEED0"]) + i, games=1))
 if "tests" in kinds:
     for test in env.get("TESTS", "s5fast s5clean s5rl python ignored").split():
         kind, _, ref = test.partition("@")

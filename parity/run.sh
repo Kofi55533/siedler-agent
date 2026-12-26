@@ -24,7 +24,7 @@ if [ -n "$PATCH" ]; then
   git -C "$S5_REPO" apply "$W/change.patch"; echo "with $PATCH"
 fi
 echo "repo $(git -C "$S5_REPO" rev-parse --short HEAD) on $(nproc) cores"
-if [[ $KIND == clean || $KIND == python || $KIND == ignored ]]; then
+if [[ $KIND == clean || $KIND == python || $KIND == ignored || $KIND == duel ]]; then
   mkdir -p "$S5/dl" "$S5_GAME"
   for try in 1 2 3; do gh release download data-v2 -R Kofi55533/siedler-data -D "$S5/dl" -p 'game.tzst*' --clobber >/dev/null && break; sleep 20; done
   cat "$S5"/dl/game.tzst.* | zstd -dcq | tar -xf - -C "$S5_GAME"; rm -r "$S5/dl"
@@ -84,6 +84,25 @@ case $KIND in
       xz -3 -c "$f" | openssl smime -encrypt -aes256 -binary -outform DER -out "$W/out/${KIND}_${f#g}.xz.cms" "$HERE/cert.pem"
     done
     echo "$KIND: $(ls g*.json | wc -l) of 4 batches with $GAMES games"; took done; exit $st ;;
+  duel) # every pair of the stored plans with GAMES seeds from SEED on, once in s5fast and twice in s5clean
+    exports
+    for f in duel_s0 duel_s1 ws41; do gh api "repos/Kofi55533/siedler-data/contents/fast-parity/$f.json.xz?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" | xz -dc > "$W/$f.json"; done
+    python3 - "$W/ws41.json" "$W/clips.json" <<'PY'
+import json, sys
+scenario, clips = (json.load(open(p)) for p in sys.argv[1:])
+for p in scenario["workforce"]["workplaces"]:
+    if p.get("camp_wait"):
+        p["camp_clips"] = clips[str(p["worker_type"])]
+json.dump(scenario, open(sys.argv[1], "w"))
+PY
+    cargo build -q --release --manifest-path crates/s5rl/Cargo.toml --bin s5rl_verify_queue > "$W/build.txt" 2>&1 || { echo "build failed"; grep -E '^error' "$W/build.txt" | head; exit 1; }
+    BIN=$(find crates/s5rl/target/release target/release -maxdepth 1 -name s5rl_verify_queue 2>/dev/null | head -1); took build
+    mkdir -p "$W/d" "$W/out"; st=0
+    for s in $(seq "$SEED" $((SEED + GAMES - 1))); do for p in $(seq 0 35); do echo "$p $s"; done; done | xargs -P"$(nproc)" -L1 sh -c \
+      '"$1" --duel --scenario "$2/ws41.json" --seat0 "$2/duel_s0.json" --seat1 "$2/duel_s1.json" --out "$2/d/$3_$4.json" --all 1 --lates 4 --seeds 1 --first-seed "$4" --only "$3" --threads 1 --replay adaptive --clean-runs 2 > "$2/d/$3_$4.log" 2>&1' _ "$BIN" "$W" || st=1
+    grep -hoE 'panicked at' "$W"/d/*.log | sort | uniq -c || true
+    tar -cJf - -C "$W/d" . | openssl smime -encrypt -aes256 -binary -outform DER -out "$W/out/duel_$SEED.tar.xz.cms" "$HERE/cert.pem"
+    echo "duel: $(ls "$W"/d/*.json | wc -l) of $((36 * GAMES)) pairs"; took done; exit $st ;;
   s5fast)
     exports; python3 -m venv "$W/venv"; "$W/venv/bin/pip" -q install numpy > "$W/pip.txt" 2>&1; export PATH="$W/venv/bin:$PATH"
     tests s5fast cargo test --release --manifest-path crates/s5fast/Cargo.toml ;;
