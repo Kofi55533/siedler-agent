@@ -6,6 +6,8 @@ KIND=$1 SEED=$2 GAMES=$3
 HERE=$(cd "$(dirname "$0")" && pwd); W=$RUNNER_TEMP/w; mkdir -p "$W"
 source "$HERE/../scripts/s5-env.sh"
 export GH_TOKEN=$T GIT_LFS_SKIP_SMUDGE=1
+PATCH=; [[ "$REF" == *+* ]] && { PATCH=${REF#*+}; REF=${REF%%+*}; }
+[[ "$PATCH" =~ ^[a-z_]*$ ]] || { echo "invalid patch"; exit 1; }
 [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "invalid ref"; exit 1; }
 t0=$(date +%s); took(){ echo "$1: $(( $(date +%s) - t0 )) s"; }
 
@@ -16,6 +18,10 @@ else
   git init -q "$S5_REPO"; git -C "$S5_REPO" remote add origin "https://x-access-token:${T}@github.com/Kofi55533/siedler-sim-rs.git"
   git -C "$S5_REPO" fetch -q --depth 1 origin "$REF"; git -C "$S5_REPO" checkout -q FETCH_HEAD
   rustup toolchain install 1.99.0 --profile minimal >/dev/null 2>&1
+fi
+if [ -n "$PATCH" ]; then
+  gh api "repos/Kofi55533/siedler-data/contents/fast-parity/$PATCH.patch?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" > "$W/change.patch"
+  git -C "$S5_REPO" apply "$W/change.patch"; echo "with $PATCH"
 fi
 echo "repo $(git -C "$S5_REPO" rev-parse --short HEAD) on $(nproc) cores"
 if [[ $KIND == clean || $KIND == python || $KIND == ignored ]]; then
