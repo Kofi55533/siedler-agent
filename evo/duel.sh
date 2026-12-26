@@ -21,7 +21,7 @@ if [ "$1" = build ]; then
   exit 0
 fi
 unseal "$W/in/bin.enc" > "$W/duel"; chmod +x "$W/duel"
-data ws40.json.xz | xz -dc > "$W/ws40.json"
+data "$SCENARIO" | xz -dc > "$W/scenario.json"
 N=${2:-0} I=${3:-0}
 if [ "$1" = round ] && [ "$N" = 1 ]; then
   for s in 0 1; do data "start_s$s.json.xz" | xz -dc > "$W/in/start$s.json"; done
@@ -47,7 +47,7 @@ for s in (0, 1):
 P
 echo "setup $SECONDS s"
 if [ "$1" = final ]; then ARGS="$FINAL --minutes $FINAL_MINUTES"; else ARGS="$SEARCH --minutes $MINUTES"; [ $((I % 2)) = 1 ] || ARGS="$ARGS $SEARCH_EVEN"; fi
-"$W/duel" --scenario "$W/ws40.json" --out "$W/run" --threads "$(nproc)" --seed "$((N * 100 + I + 1))" $ARGS \
+"$W/duel" --scenario "$W/scenario.json" --out "$W/run" --threads "$(nproc)" --seed "$((N * 100 + I + 1))" $ARGS \
   --import0 "$W/run/import0.json" --import1 "$W/run/import1.json" > "$W/run/log.txt" 2>&1 || { echo "search failed"; exit 1; }
 echo "done $SECONDS s: $(grep -oE 'duels=[0-9]+' "$W/run/log.txt" | tail -1)"
 if [ "$1" = round ]; then for s in 0 1; do seal "$W/run/plans$s.json" "$W/out/i${I}_p$s.enc"; done; fi
