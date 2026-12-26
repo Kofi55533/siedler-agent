@@ -96,7 +96,8 @@ for p in scenario["workforce"]["workplaces"]:
 json.dump(scenario, open(sys.argv[1], "w"))
 PY
     cargo build -q --release --manifest-path crates/s5rl/Cargo.toml --bin s5rl_verify_queue > "$W/build.txt" 2>&1 || { echo "build failed"; grep -E '^error' "$W/build.txt" | head; exit 1; }
-    BIN=$(find crates/s5rl/target/release target/release -maxdepth 1 -name s5rl_verify_queue 2>/dev/null | head -1); took build
+    BIN=$(find "$PWD/crates/s5rl/target/release" "$PWD/target/release" -maxdepth 1 -name s5rl_verify_queue 2>/dev/null | head -1 || true)
+    [ -x "$BIN" ] || { echo "no binary"; exit 1; }; took build
     mkdir -p "$W/d" "$W/out"; st=0
     for s in $(seq "$SEED" $((SEED + GAMES - 1))); do for p in $(seq 0 35); do echo "$p $s"; done; done | xargs -P"$(nproc)" -L1 sh -c \
       '"$1" --duel --scenario "$2/ws41.json" --seat0 "$2/duel_s0.json" --seat1 "$2/duel_s1.json" --out "$2/d/$3_$4.json" --all 1 --lates 4 --seeds 1 --first-seed "$4" --only "$3" --threads 1 --replay adaptive --clean-runs 2 > "$2/d/$3_$4.log" 2>&1' _ "$BIN" "$W" || st=1
