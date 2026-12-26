@@ -42,6 +42,18 @@ exports(){ gh api "repos/Kofi55533/siedler-data/contents/fast-parity/exports.tar
   if grep -q hq_queue_spread "$S5_REPO/python/s5puffer/scenario.py"; then
     sed -i -E 's/"hq_queue_ticks": ?11/"hq_queue_ticks": 10, "hq_queue_spread": 2/' "$W/exp/ws25w.json"
     grep -q hq_queue_spread "$W/exp/ws25w.json" || { echo "scenario not updated"; exit 1; }
+  fi
+  if grep -q camp_clips "$S5_REPO/tools/s5fast_calibrate.py"; then
+    gh api "repos/Kofi55533/siedler-data/contents/fast-parity/camp_clips.json?ref=claude/focused-thompson-epgw88" -H "Accept: application/vnd.github.raw" > "$W/clips.json"
+    python3 - "$W/exp/ws25w.json" "$W/clips.json" <<'PY'
+import json, sys
+scenario, clips = (json.load(open(p)) for p in sys.argv[1:])
+waiting = [p for p in scenario["workforce"]["workplaces"] if p.get("camp_wait")]
+for p in waiting:
+    p["camp_clips"] = clips[str(p["worker_type"])]
+json.dump(scenario, open(sys.argv[1], "w"))
+print("clips for", len(waiting), "workplaces")
+PY
   fi; }
 packages(){
   python3 -m venv "$W/venv"
