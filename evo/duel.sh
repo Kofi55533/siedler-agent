@@ -24,30 +24,29 @@ unseal "$W/in/bin.enc" > "$W/duel"; chmod +x "$W/duel"
 data ws40.json.xz | xz -dc > "$W/ws40.json"
 N=${2:-0} I=${3:-0}
 if [ "$1" = round ] && [ "$N" = 1 ]; then
-  for s in 0 1; do data "genomes_s$s.json.xz" | xz -dc > "$W/in/start$s.json"; done
+  for s in 0 1; do data "start_s$s.json.xz" | xz -dc > "$W/in/start$s.json"; done
 else
   for f in "$W"/in/i*_p?.enc; do unseal "$f" > "${f%.enc}.json"; done
 fi
-# Round 1: a random half of the old plans. Later: the island's own plans and the best of every other island.
-python3 -I - "$W/in" "$W/run" "$1" "$N" "$I" <<'P'
-import glob, json, random, re, sys
-src, dst, mode, n, island = sys.argv[1:]
+# The island's own plans and the best MIGRANTS of every other island; in round 1 from the start files, which hold a list
+# of plans for each island.
+python3 -I - "$W/in" "$W/run" "$1" "$N" "$I" "$MIGRANTS" <<'P'
+import glob, json, re, sys
+src, dst, mode, n, island = sys.argv[1:6]
+migrants = int(sys.argv[6])
 for s in (0, 1):
     if mode == 'round' and n == '1':
-        plans = json.load(open(f'{src}/start{s}.json'))
-        random.Random(int(island) * 2 + s).shuffle(plans)
-        plans = plans[:len(plans) // 2]
+        islands = json.load(open(f'{src}/start{s}.json'))
     else:
-        plans = []
-        for f in sorted(glob.glob(f'{src}/i*_p{s}.json')):
-            rows = json.load(open(f))
-            own = mode == 'round' and re.search(r'/i(\d+)_', f)[1] == island
-            plans += rows if own else rows[:12 if mode == 'final' else 5]
+        islands = {re.search(r'/i(\d+)_', f)[1]: json.load(open(f)) for f in sorted(glob.glob(f'{src}/i*_p{s}.json'))}
+    plans = []
+    for i, rows in islands.items():
+        plans += rows if mode == 'round' and i == island else rows[:12 if mode == 'final' else migrants]
     json.dump(plans, open(f'{dst}/import{s}.json', 'w'))
     print(f'seat {s}: {len(plans)} plans in')
 P
 echo "setup $SECONDS s"
-if [ "$1" = final ]; then ARGS="$FINAL --minutes $FINAL_MINUTES"; else ARGS="$SEARCH --minutes $MINUTES"; fi
+if [ "$1" = final ]; then ARGS="$FINAL --minutes $FINAL_MINUTES"; else ARGS="$SEARCH --minutes $MINUTES"; [ $((I % 2)) = 1 ] || ARGS="$ARGS $SEARCH_EVEN"; fi
 "$W/duel" --scenario "$W/ws40.json" --out "$W/run" --threads "$(nproc)" --seed "$((N * 100 + I + 1))" $ARGS \
   --import0 "$W/run/import0.json" --import1 "$W/run/import1.json" > "$W/run/log.txt" 2>&1 || { echo "search failed"; exit 1; }
 echo "done $SECONDS s: $(grep -oE 'duels=[0-9]+' "$W/run/log.txt" | tail -1)"
