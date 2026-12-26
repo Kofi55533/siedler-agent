@@ -54,5 +54,7 @@ fi
 rm -f $S5/dl/target*.tzst.* $S5/dl/cache-sha.txt
 # old mtimes for everything = cache-consistent; later checkouts give changed files a fresh mtime
 find $S5_REPO -path $S5_REPO/.git -prune -o -path $S5_REPO/recomp/target -prune -o -type f -print0 | xargs -0 touch -h -d '2000-01-01 00:00:00'
+# a commit that no branch ends at (any more) did not come with the clone
+[[ "$REF" =~ ^[0-9a-f]{40}$ ]] && ! git -C $S5_REPO cat-file -e "$REF^{commit}" 2>/dev/null && git -C $S5_REPO fetch -q --depth 1 origin "$REF"
 git -C $S5_REPO checkout -q "$REF"
 echo "s5-setup: ref=$REF cache=${CSHA:0:8} secs=$(( $(date +%s)-t0 )) disk_free=$(df -h / | awk 'NR==2{print $4}')"
