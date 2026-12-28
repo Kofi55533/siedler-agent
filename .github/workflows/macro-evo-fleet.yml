@@ -1,0 +1,92 @@
+name: macro-evo-fleet
+# Runs 20 parallel zero-human-data reactive macro_evo islands (80 vCPUs free on public siedler-agent)
+# against private siedler-sim-rs ref `clean/s5fast-parity-v2`:
+#   8x Seat 0 Boom + 8x Seat 1 Boom + 2x Seat 0 WarReady + 2x Seat 1 WarReady
+# Uploads only ZHD evolved macro genomes, metrics, RL 6-head audit reports, and verify_candidates.json.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'siedler-sim-rs branch or tag'
+        default: 'clean/s5fast-parity-v2'
+        required: true
+      max_minutes:
+        description: 'Soft compute budget per runner (minutes, max ~310)'
+        default: '210'
+        required: true
+      gens:
+        description: 'Max generations per island'
+        default: '500'
+        required: true
+      pop:
+        description: 'Population per generation'
+        default: '128'
+        required: true
+      run_tag:
+        description: 'Artifact prefix tag'
+        default: 'macro_v4_f1'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  evolve:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include:
+          - { name: "s0_boom_01", seat: 0, mode: "boom", seed: 41001 }
+          - { name: "s1_boom_01", seat: 1, mode: "boom", seed: 42001 }
+          - { name: "s0_boom_02", seat: 0, mode: "boom", seed: 41002 }
+          - { name: "s1_boom_02", seat: 1, mode: "boom", seed: 42002 }
+          - { name: "s0_boom_03", seat: 0, mode: "boom", seed: 41003 }
+          - { name: "s1_boom_03", seat: 1, mode: "boom", seed: 42003 }
+          - { name: "s0_boom_04", seat: 0, mode: "boom", seed: 41004 }
+          - { name: "s1_boom_04", seat: 1, mode: "boom", seed: 42004 }
+          - { name: "s0_boom_05", seat: 0, mode: "boom", seed: 41005 }
+          - { name: "s1_boom_05", seat: 1, mode: "boom", seed: 42005 }
+          - { name: "s0_boom_06", seat: 0, mode: "boom", seed: 41006 }
+          - { name: "s1_boom_06", seat: 1, mode: "boom", seed: 42006 }
+          - { name: "s0_boom_07", seat: 0, mode: "boom", seed: 41007 }
+          - { name: "s1_boom_07", seat: 1, mode: "boom", seed: 42007 }
+          - { name: "s0_boom_08", seat: 0, mode: "boom", seed: 41008 }
+          - { name: "s1_boom_08", seat: 1, mode: "boom", seed: 42008 }
+          - { name: "s0_war_01",  seat: 0, mode: "war",  seed: 43001 }
+          - { name: "s1_war_01",  seat: 1, mode: "war",  seed: 44001 }
+          - { name: "s0_war_02",  seat: 0, mode: "war",  seed: 43002 }
+          - { name: "s1_war_02",  seat: 1, mode: "war",  seed: 44002 }
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Checkout private siedler-sim-rs
+        env:
+          T: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          GIT_LFS_SKIP_SMUDGE: '1'
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "invalid ref"; exit 1; }
+          git clone -q --depth 1 --branch "$REF" "https://x-access-token:${T}@github.com/Kofi55533/siedler-sim-rs.git" sim
+          echo "checked out $(git -C sim rev-parse --short HEAD) on $(nproc) vCPUs"
+      - name: Build s5fast_macro_evo
+        working-directory: sim/crates/s5fast
+        env:
+          RUSTFLAGS: "-C target-cpu=native"
+        run: |
+          cargo build --release --locked --bin s5fast_macro_evo 2>&1 | tail -n 25
+      - name: Run 40m zero-human-data reactive macro evolution
+        working-directory: sim
+        run: |
+          mkdir -p out
+          crates/s5fast/target/release/s5fast_macro_evo             _tmp_status/ws_1v1_40m_clean.json             --seat "${{ matrix.seat }}"             --mode "${{ matrix.mode }}"             --minutes 40             --pop "${{ inputs.pop }}"             --gens "${{ inputs.gens }}"             --threads "$(nproc)"             --seed "${{ matrix.seed }}"             --max-minutes "${{ inputs.max_minutes }}"             --log-every 10             --out-dir out 2>&1 | tee out/run.log
+      - name: Upload macro_evo island artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.run_tag }}_${{ matrix.name }}_s${{ matrix.seed }}
+          path: sim/out
+          retention-days: 30
+          if-no-files-found: warn
